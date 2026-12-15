@@ -1,0 +1,17 @@
+# Firmware and phone memory dumps must never be committed
+*.bin
+*.7z
+*.dll
+*.pdf
+*.ram
+*.ppm
+# Build output
+/RD5340.exe
+/RD5340.html
+/rd5340
+/web/rd5340.wasm
+*.o
+*.so
+*.pdb
+/scenario
+/monkey
