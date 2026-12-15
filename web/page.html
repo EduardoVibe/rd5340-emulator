@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Copyright (C) 2026 EduardoVibe -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RD5340 - MSM6025 emulator</title>
+<style>
+:root { --bg:#e9ecef; --card:#f7f8fa; --fg:#1d2530; --mut:#56606e; --body:#2a2f39; --key:#434b59; --kf:#f1f4f8;
+  --line:#c6ccd4; --acc:#1f5fa8; --on:#fff }
+@media (prefers-color-scheme:dark) {
+  :root { --bg:#14171c; --card:#1b2027; --fg:#e6eaf0; --mut:#9aa5b4; --line:#333b47; --acc:#7fb4ee; --on:#10151c } }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui,"Segoe UI",sans-serif;
+  display:flex; flex-wrap:wrap; gap:32px; justify-content:center; align-items:flex-start; padding:24px 16px }
+#phone { width:304px; flex:none; background:var(--body); border-radius:34px; padding:22px 20px 24px; touch-action:manipulation }
+#phone.vib { animation:vib .1s linear infinite }
+@keyframes vib { 25% { transform:translateX(-2px) } 75% { transform:translateX(2px) } }
+@media (prefers-reduced-motion:reduce) { #phone.vib { animation:none; outline:3px solid var(--acc) } }
+canvas { width:256px; height:256px; display:block; margin:0 auto 18px; background:#000; image-rendering:pixelated }
+canvas.dark { filter:brightness(.35) }
+button { font:600 15px/1 inherit; font-family:inherit; border:0; border-radius:9px; min-height:40px; cursor:pointer }
+#keys { display:grid; grid-template-columns:repeat(3,1fr); gap:8px }
+#keys button { color:var(--kf); background:var(--key); user-select:none; -webkit-user-select:none }
+#keys small { font-weight:400; opacity:.8 }
+#keys .send { background:#256e42 } #keys .end { background:#8c2e2e }
+.lit #keys button { background:#78cdfa; color:#0a1828; box-shadow:0 0 12px #78cdfa88 }
+.lit #keys .send { background:#40c86e } .lit #keys .end { background:#eb5454 }
+#phone #keys button.down, #phone #keys button:active { background:#2f74c0; color:#fff }
+aside { width:min(380px,100%) }
+h1 { font-size:24px; line-height:1.2; margin:0 0 4px }
+#status { font-weight:600; margin:0 0 12px }
+p { margin:0 0 12px; color:var(--mut) }
+fieldset { border:1px solid var(--line); background:var(--card); border-radius:10px; margin:0 0 14px; padding:8px 14px 12px }
+fieldset:disabled { opacity:.55 }
+legend { font-weight:600; padding:0 6px }
+.row { display:grid; grid-template-columns:118px 1fr; gap:10px; align-items:center; margin-top:8px }
+.pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px }
+input[type=range] { width:100%; accent-color:var(--acc) } input[type=checkbox] { width:18px; height:18px; accent-color:var(--acc); margin:0 }
+input[type=text], select, textarea { width:100%; font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:7px; padding:7px 9px }
+textarea { resize:vertical; margin-top:8px; display:block }
+aside button { width:100%; background:none; color:var(--fg); border:1px solid var(--line) }
+aside button:disabled { opacity:.45; cursor:default }
+label.file { display:block; margin:0 0 10px; padding:12px 14px; border-radius:9px; background:var(--acc); color:var(--on); font-weight:600; text-align:center; cursor:pointer }
+label.file input { position:absolute; opacity:0; width:1px; height:1px }
+:focus-visible, label.file:focus-within { outline:2px solid var(--acc); outline-offset:2px }
+#state { margin-top:8px; overflow-wrap:anywhere } #log { margin:8px 0 0; padding:0; list-style:none; max-height:120px; overflow:auto; overflow-wrap:anywhere }
+#log li { border-top:1px solid var(--line); padding:5px 0 }
+table { border-collapse:collapse; width:100%; font-size:14px; margin-top:12px }
+td { border-top:1px solid var(--line); padding:6px 0 } td:last-child { text-align:right; color:var(--mut) }
+</style>
+</head>
+<body>
+<div id="phone"><canvas id="lcd" width="128" height="128"></canvas><div id="keys"></div></div>
+<aside>
+  <h1>RD5340</h1>
+  <p id="status" role="status">Choose RD534F11.bin to power on.</p>
+  <label class="file">Open firmware or saved memory<input type="file" id="file" accept=".bin"></label>
+  <button id="save" disabled>Download phone memory (8 MB)</button>
+  <p style="margin-top:10px">The file never leaves this computer. To keep your contacts and settings, download the phone memory and open that file next time.</p>
+
+  <fieldset id="sim-battery" disabled><legend>Battery</legend>
+    <div class="row"><label for="level" id="level-text">Level: 80%</label><input type="range" id="level" min="0" max="100" value="80"></div>
+    <div class="row"><label for="charger">Charger</label><input type="checkbox" id="charger"></div>
+    <div class="row"><label for="drain">Battery use</label><select id="drain"><option value="0">Off (fixed level)</option><option value="1" selected>Real time</option><option value="60">60 times faster</option><option value="600">600 times faster</option></select></div>
+  </fieldset>
+  <fieldset id="sim-network" disabled><legend>Network</legend>
+    <div class="row"><label for="service">In service area</label><input type="checkbox" id="service" checked></div>
+    <div class="row"><label for="bars" id="bars-text">Signal: 4 of 5</label><input type="range" id="bars" min="0" max="5" value="4"></div>
+  </fieldset>
+  <fieldset id="sim-calls" disabled><legend>Calls and messages</legend>
+    <div class="row"><label for="number">Number</label><input type="text" id="number" inputmode="tel" maxlength="32" value="9876543210"></div>
+    <div class="pair"><button id="call">Call the phone</button><button id="hangup">Hang up</button></div>
+    <div id="state" role="status">Phone idle</div>
+    <div class="row"><label for="answer">When dialling</label><select id="answer"><option value="0">Someone answers</option><option value="1">Nobody answers</option><option value="2">Line is busy</option></select></div>
+    <textarea id="text" rows="2" maxlength="160" aria-label="Message text">Hello from the emulator!</textarea>
+    <div style="margin-top:8px"><button id="send">Send message to the phone</button></div>
+    <ul id="log" aria-label="Messages sent by the phone"></ul>
+  </fieldset>
+  <fieldset><legend>Sound</legend>
+    <div class="row"><label for="volume">Volume</label><input type="range" id="volume" min="0" max="100" value="60"></div>
+    <div class="row"><label for="synth">Ringtones</label><select id="synth"><option value="">Built-in synthesizer</option><option value="?">Computer's MIDI synthesizer…</option></select></div>
+  </fieldset>
+  <table>
+    <tr><td>Left / right soft key</td><td>Enter or F1 / F2</td></tr>
+    <tr><td>Navigate</td><td>arrow keys</td></tr>
+    <tr><td>Send / End</td><td>F3 / Esc</td></tr>
+    <tr><td>C (clear)</td><td>Backspace</td></tr>
+    <tr><td>OK/R World</td><td>F6</td></tr>
+    <tr><td>Digits, * and #</td><td>keyboard</td></tr>
+    <tr><td>Power off</td><td>hold End</td></tr>
+  </table>
+  <p style="margin-top:14px">© 2026 EduardoVibe. Free software under the GNU GPL, version 3 or later, with no warranty.</p>
+</aside>
+<script>
+"use strict";
+const WASM = "@@WASM@@", HZ = 27e6, END = 0x51, $ = id => document.getElementById(id);
+const KEYS = [["Left soft", 9], ["▲", 0x8d], ["Right soft", 10], ["◀", 0x8f], ["▼", 0x8e], ["▶", 0x90],
+  ["Send", 0x50, "send"], ["C", 0x52], ["End", END, "end"], ["1", 49], ["2 <small>abc</small>", 50],
+  ["3 <small>def</small>", 51], ["4 <small>ghi</small>", 52], ["5 <small>jkl</small>", 53], ["6 <small>mno</small>", 54],
+  ["7 <small>pqrs</small>", 55], ["8 <small>tuv</small>", 56], ["9 <small>wxyz</small>", 57], ["✱", 42], ["0 +", 48],
+  ["#", 35], ["OK/R World", 0x95]];
+let x, flash, loaded = false, sim = false, on = false, booting = false, last = 0, clockAt = 0;
+const lcd = $("lcd").getContext("2d"), say = t => { if ($("status").textContent != t) $("status").textContent = t };
+
+/* ---- Sound ---- */
+const LATENCY = 0.06;
+let audio, master, synthBus, noise, beep, midiOut = null, channels = [], voices = new Set();
+function resetChannels() {
+  channels = Array.from({ length: 16 }, () => ({ program: 0, volume: 100, expression: 127, pan: 64, bend: 0, notes: new Map() }));
+}
+resetChannels();
+function startAudio() {
+  if (audio) { audio.resume(); return }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  audio = new AC({ latencyHint: "interactive" });
+  master = audio.createGain(); master.connect(audio.destination);
+  const limit = audio.createDynamicsCompressor(); limit.connect(master);
+  synthBus = audio.createGain(); synthBus.gain.value = 0.35; synthBus.connect(limit);
+  noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+  const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  setVolume();
+}
+function setVolume() { const v = $("volume").value / 100; if (master) master.gain.value = v * v * 1.5 }
+function stopBeep(t) { if (beep) { beep.gain.gain.setTargetAtTime(0, t, 0.004); for (const o of beep.osc) o.stop(t + 0.05); beep = null } }
+function playTone(hi, lo, ms, volume, t) {
+  stopBeep(t);
+  const gain = audio.createGain(), level = volume / 100 * 0.2;
+  gain.gain.setValueAtTime(0, t); gain.gain.linearRampToValueAtTime(level, t + 0.004);
+  gain.gain.setValueAtTime(level, t + ms / 1000); gain.gain.linearRampToValueAtTime(0, t + ms / 1000 + 0.006);
+  gain.connect(master);
+  const osc = [hi, lo].map(f => { const o = audio.createOscillator(); o.frequency.value = f; o.connect(gain); o.start(t); o.stop(t + ms / 1000 + 0.05); return o });
+  const me = beep = { gain, osc }; osc[0].onended = () => { if (beep == me) beep = null; gain.disconnect() };
+}
+/* [waveform, filter, decay time or 0 for a sustained sound, release] for each General MIDI family */
+const FAMILY = [["triangle", 6, 1.2, .15], ["sine", 8, .7, .2], ["square", 3, 0, .06], ["triangle", 5, .9, .12],
+  ["triangle", 4, .8, .08], ["sawtooth", 3, 0, .2], ["sawtooth", 3, 0, .25], ["sawtooth", 4, 0, .08],
+  ["square", 4, 0, .08], ["triangle", 6, 0, .08], ["square", 6, 0, .06], ["sawtooth", 3, 0, .4],
+  ["sawtooth", 4, 0, .3], ["triangle", 5, .6, .12], ["sine", 6, .35, .1], ["sine", 4, .5, .1]];
+function level(c) { return (c.volume / 127) ** 2 * (c.expression / 127) ** 2 }
+function noteOn(ch, note, velocity, t) {
+  const c = channels[ch], g = audio.createGain(), peak = (velocity / 127) ** 1.5 * level(c);
+  let src, end;
+  if (ch == 9) {
+    const kick = note < 37, tom = note >= 41 && note <= 50 && ![42, 44, 46, 49].includes(note), metal = !kick && !tom && note != 38 && note != 40;
+    end = t + (kick || tom ? .22 : note == 46 || note == 49 || note == 57 ? .5 : metal ? .06 : .16);
+    if (kick || tom) { src = audio.createOscillator(); const f = kick ? 130 : 60 + (note - 35) * 12; src.frequency.setValueAtTime(f, t); src.frequency.exponentialRampToValueAtTime(f / 2.5, end); src.connect(g) }
+    else { src = audio.createBufferSource(); src.buffer = noise; src.loop = true; const f = audio.createBiquadFilter(); f.type = metal ? "highpass" : "bandpass"; f.frequency.value = metal ? 7000 : 1800; f.Q.value = .6; src.connect(f); f.connect(g) }
+    g.gain.setValueAtTime(peak * (kick ? 1.2 : .6), t); g.gain.exponentialRampToValueAtTime(.001, end);
+  } else {
+    noteOff(ch, note, t);
+    const [wave, cut, decay, release] = FAMILY[c.program >> 3], f0 = 440 * 2 ** ((note - 69) / 12), f = audio.createBiquadFilter();
+    src = audio.createOscillator(); src.type = wave; src.frequency.value = f0; src.detune.value = c.bend;
+    f.frequency.value = Math.min(16000, f0 * cut + 400); src.connect(f); f.connect(g);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak * .7, t + .006);
+    if (decay) g.gain.setTargetAtTime(0, t + .01, decay / 2.5);
+    end = t + (decay ? decay * 3 : 20);
+    c.notes.set(note, { src, g, release });
+  }
+  const pan = audio.createStereoPanner ? audio.createStereoPanner() : audio.createGain();
+  if (pan.pan) pan.pan.value = Math.max(-1, Math.min(1, (c.pan - 64) / 64));
+  g.connect(pan); pan.connect(synthBus);
+  src.start(t); src.stop(end); voices.add(src); src.onended = () => { voices.delete(src); pan.disconnect() };
+}
+function noteOff(ch, note, t) {
+  const v = channels[ch].notes.get(note);
+  if (!v) return;
+  channels[ch].notes.delete(note);
+  if (v.g.gain.cancelAndHoldAtTime) v.g.gain.cancelAndHoldAtTime(t); else v.g.gain.cancelScheduledValues(t);
+  v.g.gain.setTargetAtTime(0, t, v.release / 3); try { v.src.stop(t + v.release * 2) } catch { }
+}
+function midi(msg, t) {
+  const st = msg & 255, a = msg >> 8 & 127, b = msg >> 16 & 127, ch = st & 15, c = channels[ch];
+  if (midiOut) { midiOut.send((st & 0xe0) == 0xc0 ? [st, a] : [st, a, b], performance.now() + (t - audio.currentTime) * 1000); return }
+  switch (st >> 4) {
+    case 8: noteOff(ch, a, t); break;
+    case 9: if (b) noteOn(ch, a, b, t); else noteOff(ch, a, t); break;
+    case 11: if (a == 7) c.volume = b; else if (a == 11) c.expression = b; else if (a == 10) c.pan = b; else if (a >= 120) for (const n of [...c.notes.keys()]) noteOff(ch, n, t); break;
+    case 12: c.program = a; break;
+    case 14: c.bend = ((b << 7 | a) - 8192) / 8192 * 200; for (const v of c.notes.values()) v.src.detune.setValueAtTime(c.bend, t); break;
+  }
+}
+function silence() {
+  if (!audio) return;
+  for (const s of voices) try { s.stop() } catch { }
+  voices.clear(); resetChannels();
+  if (midiOut) { midiOut.clear?.(); for (let c = 0; c < 16; c++) { midiOut.send([0xb0 | c, 120, 0]); midiOut.send([0xb0 | c, 121, 0]) } }
+}
+$("volume").oninput = setVolume;
+$("synth").onchange = async e => {
+  silence(); midiOut = null;
+  const list = e.target, pick = list.value;
+  if (!pick) return;
+  try {
+    const access = await navigator.requestMIDIAccess(), outs = [...access.outputs.values()];
+    if (!outs.length) throw 0;
+    midiOut = outs.find(o => o.id == pick) || outs[0];
+    list.length = 1;
+    for (const o of outs) list.add(new Option(o.name, o.id));
+    list.value = midiOut.id;
+  } catch { list.value = ""; say("This browser offers no MIDI synthesizer. Using the built-in one.") }
+};
+
+/* ---- Phone ---- */
+async function load() {
+  const module = await WebAssembly.compile(Uint8Array.from(atob(WASM), c => c.charCodeAt(0))), imports = {};
+  for (const i of WebAssembly.Module.imports(module)) (imports[i.module] ??= {})[i.name] = () => 0;
+  x = (await WebAssembly.instantiate(module, imports)).exports;
+  x._initialize?.();
+  flash = x.init();
+}
+const ready = load().catch(e => say("This browser could not start WebAssembly: " + e.message));
+const readText = p => { const b = new Uint8Array(x.memory.buffer, p, 256); return String.fromCharCode(...b.slice(0, b.indexOf(0))) };
+function writeText(i, s) {
+  const b = new Uint8Array(x.memory.buffer, x.input(i), 512), t = [...s].map(c => c.charCodeAt(0) < 128 ? c.charCodeAt(0) : 63).slice(0, 500);
+  b.set(t); b[t.length] = 0;
+}
+function syncClock() { const d = new Date; x.set_clock(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()); clockAt = performance.now() }
+function settings() {
+  if (!sim) return;
+  x.set_drain(+$("drain").value); x.set_charger($("charger").checked); x.set_answer(+$("answer").value);
+  x.set_network($("service").checked, +$("bars").value);
+}
+function power() {
+  x.power_on(); syncClock(); x.power_key(1);
+  booting = on = true; last = performance.now(); say("Powering on…");
+}
+function key(code, down) {
+  startAudio();
+  if (!loaded) return;
+  if (!on) { if (down && code == END) power(); return }
+  if (code != END || !booting) x.key(code, down ? 1 : 0);
+}
+$("file").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  startAudio(); await ready;
+  const b = new Uint8Array(await f.arrayBuffer()), tag = a => String.fromCharCode(...b.slice(a, a + 4));
+  if (b.length < 0x400000 || b.length > 0x800000 || tag(0x20) != "QCOM" || tag(0x50) != "5340") { say("This is not an RD5340 image. Choose the 4 MB RD534F11.bin."); return }
+  const m = new Uint8Array(x.memory.buffer, flash, 0x2000000); m.fill(255); m.set(b);
+  silence(); sim = !!x.load(b.length); loaded = true;
+  for (const n of ["battery", "network", "calls"]) $("sim-" + n).disabled = !sim;
+  if (sim) x.set_battery(+$("level").value);
+  settings(); power(); $("save").disabled = false; document.activeElement.blur();
+};
+$("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([new Uint8Array(x.memory.buffer, flash, 0x800000).slice()]));
+  a.download = "rd5340_flash.bin"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+for (const id of ["drain", "charger", "answer", "service", "bars"]) $(id).oninput = settings;
+$("level").oninput = e => x.set_battery(+e.target.value);
+$("call").onclick = () => { startAudio(); writeText(0, $("number").value); if (!x.call_in()) $("state").textContent = "The phone cannot take a call yet. Wait until it has started." };
+$("hangup").onclick = () => x.hang_up();
+$("send").onclick = () => {
+  startAudio(); writeText(0, $("number").value); writeText(1, $("text").value);
+  if (!x.sms_in()) $("state").textContent = "Not sent: a number, some text and a started phone are needed.";
+};
+for (const [text, code, cls] of KEYS) {
+  const b = document.createElement("button");
+  b.innerHTML = text; b.tabIndex = -1; if (cls) b.className = cls; if (code == 0x95) b.style.gridColumn = "1/-1";
+  const up = () => { if (b.classList.contains("down")) { b.classList.remove("down"); key(code, 0) } };
+  b.onpointerdown = e => { b.setPointerCapture(e.pointerId); b.classList.add("down"); key(code, 1) };
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = up;
+  $("keys").append(b);
+}
+const KEYBOARD = { Enter: 9, F1: 9, F2: 10, F3: 0x50, Escape: END, Backspace: 0x52, F6: 0x95, ArrowUp: 0x8d, ArrowDown: 0x8e, ArrowLeft: 0x8f, ArrowRight: 0x90 }, held = new Map;
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.("aside")) return;
+  const c = KEYBOARD[e.key] ?? (/^[0-9*#]$/.test(e.key) ? e.key.charCodeAt(0) : 0);
+  if (!c) return;
+  e.preventDefault();
+  if (!held.has(e.code)) { held.set(e.code, c); key(c, 1) }
+});
+addEventListener("keyup", e => { if (held.has(e.code)) { key(held.get(e.code), 0); held.delete(e.code) } });
+addEventListener("blur", () => { for (const c of held.values()) key(c, 0); held.clear() });
+document.querySelector("aside").addEventListener("change", e => { if (e.target.matches("select,[type=checkbox],[type=range]")) e.target.blur() });
+
+function events() {
+  for (let p; p = x.poll();) {
+    const [type, late, hi, lo, ms, volume, msg] = new Uint32Array(x.memory.buffer, p, 7);
+    if (type == 5) { const li = document.createElement("li"); li.textContent = `To ${readText(x.sms_to())}: ${readText(x.sms_text())}`; $("log").prepend(li) }
+    if (!audio || audio.state != "running" || type > 4) continue;
+    const t = audio.currentTime + Math.max(0.002, LATENCY - late / 1e6);
+    if (type == 1) playTone(hi, lo, ms, volume, t); else if (type == 2) stopBeep(t); else if (type == 3) midi(msg, t); else silence();
+  }
+}
+const STATES = ["Phone idle", "Phone is dialling ", "Phone is ringing: ", "In a call with "];
+let panelAt = 0, shown = -1;
+function panel(now) {
+  if (now - panelAt < 150) return;
+  panelAt = now;
+  const level = Math.round(x.battery()), state = on ? x.call_state() : -1, service = $("service").checked;
+  if (document.activeElement != $("level")) $("level").value = level;
+  $("level-text").textContent = `Level: ${level}%`;
+  $("bars-text").textContent = service ? `Signal: ${$("bars").value} of 5` : "No signal"; $("bars").disabled = !service;
+  if (state != shown) { shown = state; $("state").textContent = state < 0 ? "Phone is off" : STATES[state] + (state ? readText(x.number()) : "") }
+  $("call").disabled = state != 0 || !service; $("hangup").disabled = state <= 0; $("send").disabled = !on || !service;
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!loaded) return;
+  if (on) {
+    const goal = x.cycles() + Math.min(now - last, 60) / 1e3 * HZ, t0 = performance.now();
+    let bad = 0;
+    last = now;
+    while (x.cycles() < goal && !bad && performance.now() - t0 < 30) {
+      bad = x.run(20000);
+      if (booting && x.cycles() > 3 * HZ) { x.power_key(0); booting = false; say("Running.") }
+      if (bad || !x.powered()) { on = false; silence(); say(bad ? "The firmware jumped to an invalid address. Click End to restart." : "Powered off. Click End to turn on.") }
+    }
+    if (sim) { events(); if (now - clockAt > 60000) syncClock() }
+  }
+  const lights = on ? sim ? x.lights() : 2 : 0;
+  $("phone").classList.toggle("lit", !!(lights & 1)); $("phone").classList.toggle("vib", !!(lights & 4)); $("lcd").classList.toggle("dark", !(lights & 2));
+  if (on) lcd.putImageData(new ImageData(new Uint8ClampedArray(x.memory.buffer, x.lcd(), 65536).slice(), 128, 128), 0, 0);
+  else { lcd.fillStyle = "#000"; lcd.fillRect(0, 0, 128, 128) }
+  if (sim) panel(now);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
